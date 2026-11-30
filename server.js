@@ -1,8 +1,12 @@
 const http = require("http");
 const https = require("https");
+const fs = require("fs");
+const path = require("path");
 const { WebSocketServer } = require("ws");
 
 const HQ_KEY = "emo1234";
+const TMP_FW = "/tmp/firmware.bin";
+const REPO_FW = path.join(__dirname, "fw", "EmoBot_v2.ino.bin");
 const viewers = new Set();
 const hqViewers = new Set();
 let emoSocket = null;
@@ -181,6 +185,14 @@ input[type=range]{width:100%;padding:0}
         <label class="sl"><span>Speaker Volume</span><span id="vv">40%</span></label>
         <input type="range" min="10" max="100" value="40" oninput="el('vv').textContent=this.value+'%'" onchange="send('CMD:VOL:'+this.value)">
       </div>
+
+      <div class="card">
+        <h3><span>Remote Wi-Fi OTA Update (No USB)</span><span id="otaSt" class="sub">Upload .bin &rarr; Auto-Flash</span></h3>
+        <div class="row" style="margin-bottom:0;align-items:center">
+          <input id="otaFile" type="file" accept=".bin" class="grow">
+          <button class="pri" onclick="uploadOta()">Upload &amp; Flash</button>
+        </div>
+      </div>
     </div>
 
     <div>
@@ -328,6 +340,21 @@ async function pingNow(){
   setTimeout(poll, 450);
 }
 
+async function uploadOta(){
+  const f = el('otaFile').files[0];
+  if(!f){ toast('Pick EmoBot_v2.ino.bin first'); return; }
+  el('otaSt').textContent = 'Uploading ' + Math.round(f.size/1024) + ' KB...';
+  const r = await fetch('/firmware/upload?key='+HQ_KEY, { method:'POST', body: f });
+  const j = await r.json();
+  if(j.ok){
+    el('otaSt').textContent = 'Uploaded! Flashing Emo...';
+    await send('CMD:OTA_CHECK');
+    toast('OTA flash triggered!');
+  } else {
+    el('otaSt').textContent = 'Upload failed';
+  }
+}
+
 function fmtUptime(s){
   if(s==null) return '-';
   const h=Math.floor(s/3600), m=Math.floor((s%3600)/60), sec=s%60;
@@ -458,6 +485,46 @@ const server = http.createServer((req, res) => {
     const lines = Array.isArray(lastState.logs) ? lastState.logs : [];
     res.writeHead(200, { "Content-Type": "text/plain", "Cache-Control": "no-store" });
     return res.end(lines.join("\n") || "Waiting for logs...");
+  }
+
+  if (u.pathname === "/firmware.bin") {
+    const fwPath = fs.existsSync(TMP_FW) ? TMP_FW : (fs.existsSync(REPO_FW) ? REPO_FW : null);
+    if (!fwPath) {
+      res.writeHead(404, { "Content-Type": "text/plain" });
+      return res.end("No firmware.bin uploaded yet");
+    }
+    const stat = fs.statSync(fwPath);
+    res.writeHead(200, {
+      "Content-Type": "application/octet-stream",
+      "Content-Length": stat.size,
+      "Cache-Control": "no-store"
+    });
+    fs.createReadStream(fwPath).pipe(res);
+    return;
+  }
+
+  if (u.pathname === "/firmware/upload" && req.method === "POST") {
+    if (u.searchParams.get("key") !== HQ_KEY) {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: false, error: "unauthorized" }));
+    }
+    const chunks = [];
+    let total = 0;
+    req.on("data", c => {
+      total += c.length;
+      if (total <= 4194304) chunks.push(c);
+    });
+    req.on("end", () => {
+      if (total < 100000 || total > 4194304) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        return res.end(JSON.stringify({ ok: false, error: "invalid bin size" }));
+      }
+      fs.writeFileSync(TMP_FW, Buffer.concat(chunks));
+      addTwoWayLog("SYS", `Uploaded OTA firmware (${total} B)`);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, bytes: total }));
+    });
+    return;
   }
 
   if (u.pathname === "/poll") {

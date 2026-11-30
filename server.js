@@ -398,6 +398,8 @@ const server = http.createServer((req, res) => {
 
   if (u.pathname === "/cmd") {
     const c = (u.searchParams.get("c") || "").trim();
+    if (c === "CMD:CLOUD_HQ_ON") lastState.hqStreaming = true;
+    else if (c === "CMD:CLOUD_CAM_ON" || c === "CMD:CLOUD_HQ_OFF" || c === "CMD:CLOUD_CAM_OFF") lastState.hqStreaming = false;
     if (c) {
       if (emoSocket && emoSocket.readyState === 1) {
         emoSocket.send(c);

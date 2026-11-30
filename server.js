@@ -1,4 +1,5 @@
 const http = require("http");
+const https = require("https");
 const { WebSocketServer } = require("ws");
 
 const HQ_KEY = "emo1234";
@@ -542,6 +543,26 @@ wss.on("connection", (ws, req) => {
             auditState.lastAckAt = Date.now();
             auditState.hw = msg;
             addTwoWayLog("<- EMO", `HB ack RTT=${rtt}ms heap=${Math.round((msg.heap || 0) / 1024)}KB rssi=${msg.rssi ?? "-"}dBm cam=${msg.cam ? 1 : 0} oled=${msg.oled ? 1 : 0}`);
+          } else if (msg && msg.type === "tts" && msg.text) {
+            const q = String(msg.text).slice(0, 180);
+            addTwoWayLog("<- EMO", `TTS req: ${q}`);
+            const ttsUrl = "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=en&q=" + encodeURIComponent(q);
+            https.get(ttsUrl, { headers: { "User-Agent": "Mozilla/5.0" } }, (resp) => {
+              if (resp.statusCode !== 200) {
+                resp.resume();
+                try { ws.send(Buffer.alloc(0), { binary: true }); } catch {}
+                return;
+              }
+              const chunks = [];
+              resp.on("data", c => chunks.push(c));
+              resp.on("end", () => {
+                const buf = Buffer.concat(chunks);
+                addTwoWayLog("-> EMO", `TTS MP3 ${buf.length}B`);
+                try { ws.send(buf.length <= 65536 ? buf : buf.subarray(0, 65536), { binary: true }); } catch {}
+              });
+            }).on("error", () => {
+              try { ws.send(Buffer.alloc(0), { binary: true }); } catch {}
+            });
           } else {
             lastState = msg;
             if (Array.isArray(msg.logs) && msg.logs.length > 0) {

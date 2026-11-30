@@ -250,6 +250,7 @@ input[type=range]{width:100%;padding:0}
 <div id="toast" class="toast"></div>
 
 <script>
+const HQ_KEY = "${HQ_KEY}";
 const el = id => document.getElementById(id);
 const v = id => el(id).value.trim();
 const esc = s => String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');

@@ -107,6 +107,7 @@ input:focus{border-color:var(--acc)}
 pre{background:#05080f;border:1px solid var(--bdr);border-radius:12px;padding:12px;font-size:11.5px;line-height:1.45;overflow:auto;max-height:240px;margin:0;color:#93c5fd}
 label.sl{display:flex;justify-content:space-between;font-size:12px;color:var(--mut);margin:6px 0 4px}
 input[type=range]{width:100%;padding:0}
+.pwrap{margin-top:8px}.pmeta{display:flex;justify-content:space-between;font-size:11.5px;color:var(--mut);margin-bottom:4px}.pbar{height:7px;background:#090d17;border:1px solid var(--bdr);border-radius:99px;overflow:hidden}.pfill{height:100%;width:0%;background:linear-gradient(90deg,#0284c7,#38bdf8,#22c55e);transition:width .22s ease}.pwrap.hide{display:none}
 .toast{position:fixed;bottom:16px;right:16px;background:#0284c7;color:#fff;padding:10px 14px;border-radius:10px;font-size:12.5px;font-weight:600;opacity:0;transition:.2s;pointer-events:none}
 .toast.show{opacity:1}
 </style></head><body>
@@ -122,6 +123,11 @@ input[type=range]{width:100%;padding:0}
       <button class="pri" onclick="send('CMD:AUDIT')">Audit</button>
     </nav>
   </header>
+
+  <div id="gProc" class="auditCard" style="padding:10px 16px">
+    <div class="pmeta"><span id="gProcTxt">Ready — idle</span><span id="gProcPct">0%</span></div>
+    <div class="pbar"><div id="gProcFill" class="pfill"></div></div>
+  </div>
 
   <div class="auditCard">
     <div class="auditTop">
@@ -154,6 +160,7 @@ input[type=range]{width:100%;padding:0}
           <input id="alm" style="width:92px" value="07:30">
           <button onclick="send('CMD:ALARM:'+v('alm'))">Set Alarm</button>
         </div>
+        <div id="aiProc" class="pwrap hide"><div class="pmeta"><span id="aiProcTxt">Working...</span><span id="aiProcPct">0%</span></div><div class="pbar"><div id="aiProcFill" class="pfill"></div></div></div>
       </div>
 
       <div class="card">
@@ -167,6 +174,7 @@ input[type=range]{width:100%;padding:0}
           <button onclick="send('CMD:GEO_WEATHER')">Georgia Weather</button>
           <button onclick="send('CMD:AFFIRM')">Affirmation</button>
         </div>
+        <div id="noteProc" class="pwrap hide"><div class="pmeta"><span id="noteProcTxt">Sending...</span><span id="noteProcPct">0%</span></div><div class="pbar"><div id="noteProcFill" class="pfill"></div></div></div>
       </div>
 
       <div class="card">
@@ -188,10 +196,11 @@ input[type=range]{width:100%;padding:0}
 
       <div class="card">
         <h3><span>Remote Wi-Fi OTA Update (No USB)</span><span id="otaSt" class="sub">Upload .bin &rarr; Auto-Flash</span></h3>
-        <div class="row" style="margin-bottom:0;align-items:center">
+        <div class="row" style="align-items:center">
           <input id="otaFile" type="file" accept=".bin" class="grow">
           <button class="pri" onclick="uploadOta()">Upload &amp; Flash</button>
         </div>
+        <div id="otaProc" class="pwrap hide"><div class="pmeta"><span id="otaProcTxt">Uploading...</span><span id="otaProcPct">0%</span></div><div class="pbar"><div id="otaProcFill" class="pfill"></div></div></div>
       </div>
     </div>
 
@@ -205,6 +214,7 @@ input[type=range]{width:100%;padding:0}
           </span>
         </h3>
         <div class="camBox"><img id="camImg" alt="Click Start Video or Start HQ"></div>
+        <div id="camProc" class="pwrap hide"><div class="pmeta"><span id="camProcTxt">Connecting stream...</span><span id="camProcPct">0%</span></div><div class="pbar"><div id="camProcFill" class="pfill"></div></div></div>
         <div class="sub" style="margin-top:8px">Stealth mode: OLED, RGB &amp; speaker turn off while streaming.</div>
       </div>
 
@@ -328,31 +338,79 @@ function renderCmds(){
   el('cmdList').innerHTML = list.map(x=>'<div class="cmdItem"><div><b>'+esc(x[1])+'</b><span>'+esc(x[2])+'</span></div><button data-c="'+esc(x[1])+'" onclick="send(this.dataset.c)">Run</button></div>').join('');
 }
 
+function setProg(prefix, pct, txt, autoHideMs){
+  const w = el(prefix); if(w) w.classList.remove('hide');
+  const f = el(prefix+'Fill'), p = el(prefix+'Pct'), t = el(prefix+'Txt');
+  const c = Math.max(0, Math.min(100, Math.round(pct)));
+  if(f) f.style.width = c + '%';
+  if(p) p.textContent = c + '%';
+  if(t && txt!=null) t.textContent = txt;
+  if(autoHideMs && w){
+    clearTimeout(w._tmr);
+    w._tmr = setTimeout(()=>{ if(prefix!=='gProc') w.classList.add('hide'); }, autoHideMs);
+  }
+}
+
 async function send(c){
   if(!c) return;
-  await fetch('/cmd?c='+encodeURIComponent(c));
-  toast('Sent: '+c);
+  const isAi = c.startsWith('CMD:SAY:') || c.startsWith('CMD:ASK:') || c.startsWith('CMD:REMIND:') || c.startsWith('CMD:ALARM:');
+  const isNote = c.startsWith('CMD:NOTE') || c==='CMD:MISS_PING' || c==='CMD:DUAL_CLOCK' || c==='CMD:GEO_WEATHER' || c==='CMD:AFFIRM';
+  setProg('gProc', 30, 'Sending ' + c.slice(0,32) + '...');
+  if(isAi) setProg('aiProc', 35, 'Sending to Emo...');
+  if(isNote) setProg('noteProc', 35, 'Sending across India ↔ Georgia...');
+  try{
+    await fetch('/cmd?c='+encodeURIComponent(c));
+    setProg('gProc', 75, 'Delivered to Emo: ' + c.slice(0,32));
+    if(isAi) setProg('aiProc', 80, 'Emo processing...');
+    if(isNote) setProg('noteProc', 80, 'Delivered to Emo...');
+    setTimeout(()=>{ setProg('gProc', 100, 'Completed: ' + c.slice(0,32)); if(isAi) setProg('aiProc', 100, 'Done!', 2200); if(isNote) setProg('noteProc', 100, 'Done!', 2200); }, 450);
+    toast('Sent: '+c);
+  }catch(e){
+    setProg('gProc', 0, 'Failed: '+c);
+  }
 }
 
 async function pingNow(){
+  setProg('gProc', 40, 'Pinging Emo...');
   await fetch('/ping',{cache:'no-store'});
   toast('Sent silent heartbeat ping');
-  setTimeout(poll, 450);
+  setTimeout(()=>{ poll(); setProg('gProc', 100, 'Heartbeat ping complete'); }, 450);
 }
 
-async function uploadOta(){
+function uploadOta(){
   const f = el('otaFile').files[0];
   if(!f){ toast('Pick EmoBot_v2.ino.bin first'); return; }
-  el('otaSt').textContent = 'Uploading ' + Math.round(f.size/1024) + ' KB...';
-  const r = await fetch('/firmware/upload?key='+HQ_KEY, { method:'POST', body: f });
-  const j = await r.json();
-  if(j.ok){
-    el('otaSt').textContent = 'Uploaded! Flashing Emo...';
-    await send('CMD:OTA_CHECK');
-    toast('OTA flash triggered!');
-  } else {
-    el('otaSt').textContent = 'Upload failed';
-  }
+  const kb = Math.round(f.size/1024);
+  el('otaSt').textContent = 'Uploading ' + kb + ' KB...';
+  setProg('otaProc', 2, 'Uploading ' + kb + ' KB to Render...');
+  setProg('gProc', 5, 'OTA Upload: 0%');
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/firmware/upload?key='+HQ_KEY, true);
+  xhr.upload.onprogress = e => {
+    if(e.lengthComputable){
+      const pct = Math.round((e.loaded / e.total) * 70);
+      setProg('otaProc', pct, 'Uploading to Render (' + Math.round(e.loaded/1024) + '/' + kb + ' KB)...');
+      setProg('gProc', pct, 'OTA Upload: ' + Math.round((e.loaded/e.total)*100) + '%');
+    }
+  };
+  xhr.onload = async () => {
+    try{
+      const j = JSON.parse(xhr.responseText || '{}');
+      if(xhr.status===200 && j.ok){
+        el('otaSt').textContent = 'Uploaded! Flashing Emo...';
+        setProg('otaProc', 82, 'Triggering OTA flash on Emo...');
+        setProg('gProc', 82, 'Flashing Emo over Wi-Fi...');
+        await send('CMD:OTA_CHECK');
+        setProg('otaProc', 92, 'Flashing & rebooting Emo (~30-60s)...');
+        toast('OTA flash triggered!');
+      } else {
+        el('otaSt').textContent = 'Upload failed';
+        setProg('otaProc', 0, 'Upload failed', 4000);
+      }
+    }catch(e){ el('otaSt').textContent = 'Upload failed'; }
+  };
+  xhr.onerror = () => { el('otaSt').textContent = 'Upload error'; setProg('otaProc', 0, 'Network error', 4000); };
+  xhr.send(f);
 }
 
 function fmtUptime(s){
@@ -362,13 +420,18 @@ function fmtUptime(s){
 }
 
 function startCam(m){
+  setProg('camProc', 35, 'Starting ' + (m==='hq'?'HQ':'Normal') + ' camera...');
   send(m==='hq' ? 'CMD:CLOUD_HQ_ON' : 'CMD:CLOUD_CAM_ON');
-  el('camImg').src = (m==='hq' ? '/hq/stream?key='+HQ_KEY+'&t=' : '/stream?t=') + Date.now();
+  const img = el('camImg');
+  img.onload = () => setProg('camProc', 100, 'Live ' + (m==='hq'?'HQ':'Video') + ' streaming');
+  img.src = (m==='hq' ? '/hq/stream?key='+HQ_KEY+'&t=' : '/stream?t=') + Date.now();
 }
 function stopCam(){
+  setProg('camProc', 50, 'Stopping camera & restoring OLED...');
   send('CMD:CLOUD_CAM_OFF');
   send('CMD:CLOUD_HQ_OFF');
   el('camImg').removeAttribute('src');
+  setProg('camProc', 100, 'Camera stopped', 1800);
 }
 
 async function poll(){

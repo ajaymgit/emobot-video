@@ -377,10 +377,12 @@ async function pingNow(){
   setTimeout(()=>{ poll(); setProg('gProc', 100, 'Heartbeat ping complete'); }, 450);
 }
 
+let otaPhase = 'idle', otaSawOffline = false, otaStartedAt = 0, otaStartUptime = null, lastUptimeSeen = null;
 function uploadOta(){
   const f = el('otaFile').files[0];
   if(!f){ toast('Pick EmoBot_v2.ino.bin first'); return; }
   const kb = Math.round(f.size/1024);
+  otaPhase = 'uploading'; otaSawOffline = false; otaStartUptime = lastUptimeSeen;
   el('otaSt').textContent = 'Uploading ' + kb + ' KB...';
   setProg('otaProc', 2, 'Uploading ' + kb + ' KB to Render...');
   setProg('gProc', 5, 'OTA Upload: 0%');
@@ -388,28 +390,31 @@ function uploadOta(){
   xhr.open('POST', '/firmware/upload?key='+HQ_KEY, true);
   xhr.upload.onprogress = e => {
     if(e.lengthComputable){
+      const rawPct = Math.round((e.loaded / e.total) * 100);
       const pct = Math.round((e.loaded / e.total) * 70);
-      setProg('otaProc', pct, 'Uploading to Render (' + Math.round(e.loaded/1024) + '/' + kb + ' KB)...');
-      setProg('gProc', pct, 'OTA Upload: ' + Math.round((e.loaded/e.total)*100) + '%');
+      setProg('otaProc', pct, 'Uploading: ' + rawPct + '% (' + Math.round(e.loaded/1024) + '/' + kb + ' KB)...');
+      setProg('gProc', pct, 'OTA Upload: ' + rawPct + '%');
     }
   };
   xhr.onload = async () => {
     try{
       const j = JSON.parse(xhr.responseText || '{}');
       if(xhr.status===200 && j.ok){
+        otaPhase = 'flashing'; otaStartedAt = Date.now();
         el('otaSt').textContent = 'Uploaded! Flashing Emo...';
-        setProg('otaProc', 82, 'Triggering OTA flash on Emo...');
-        setProg('gProc', 82, 'Flashing Emo over Wi-Fi...');
+        setProg('otaProc', 80, 'Triggering OTA flash on Emo...');
+        setProg('gProc', 80, 'Flashing Emo over Wi-Fi...');
         await send('CMD:OTA_CHECK');
-        setProg('otaProc', 92, 'Flashing & rebooting Emo (~30-60s)...');
+        setProg('otaProc', 90, 'Emo downloading & flashing (~30-60s)...');
         toast('OTA flash triggered!');
       } else {
+        otaPhase = 'idle';
         el('otaSt').textContent = 'Upload failed';
         setProg('otaProc', 0, 'Upload failed', 4000);
       }
-    }catch(e){ el('otaSt').textContent = 'Upload failed'; }
+    }catch(e){ otaPhase = 'idle'; el('otaSt').textContent = 'Upload failed'; }
   };
-  xhr.onerror = () => { el('otaSt').textContent = 'Upload error'; setProg('otaProc', 0, 'Network error', 4000); };
+  xhr.onerror = () => { otaPhase = 'idle'; el('otaSt').textContent = 'Upload error'; setProg('otaProc', 0, 'Network error', 4000); };
   xhr.send(f);
 }
 
@@ -448,6 +453,20 @@ async function poll(){
     el('aAck').textContent = a.sent ? (a.ackPct+'% ('+a.acked+'/'+a.sent+')') : '-';
     el('aSeen').textContent = a.lastSeenSec!=null ? (a.lastSeenSec+'s ago') : '-';
     const hw = a.hw;
+    if(hw && hw.uptime!=null) lastUptimeSeen = hw.uptime;
+    if(otaPhase === 'flashing'){
+      if(!d.wsOnline){
+        otaSawOffline = true;
+        setProg('otaProc', 96, 'Emo rebooting with new firmware...');
+        setProg('gProc', 96, 'Emo rebooting with new firmware...');
+      } else if(otaSawOffline || (hw && otaStartUptime!=null && hw.uptime < otaStartUptime) || (Date.now() - otaStartedAt > 45000)){
+        otaPhase = 'idle';
+        el('otaSt').textContent = 'Updated & Online!';
+        setProg('otaProc', 100, 'OTA Update Complete! Emo is back online!', 6000);
+        setProg('gProc', 100, 'OTA Update Complete! Emo is back online!');
+        toast('OTA Update Complete!');
+      }
+    }
     if(hw){
       const mode = hw.stealth ? 'Stealth Cam' : (hw.sleep ? 'OLED Sleep' : 'Active');
       const pills = [

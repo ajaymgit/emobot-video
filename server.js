@@ -7,6 +7,34 @@ const hqViewers = new Set();
 let emoSocket = null;
 let lastState = { emote: "unknown", wifi: false, logs: [] };
 const cmdQueue = [];
+const auditState = {
+  sent: 0,
+  acked: 0,
+  rttMs: null,
+  avgRttMs: null,
+  lastPingAt: 0,
+  lastAckAt: 0,
+  hw: null
+};
+
+function getAuditSnapshot() {
+  const now = Date.now();
+  const ageMs = auditState.lastAckAt ? (now - auditState.lastAckAt) : null;
+  const wsUp = !!(emoSocket && emoSocket.readyState === 1);
+  const status = !wsUp ? "OFFLINE" : (ageMs !== null && ageMs < 15000 ? "TWO-WAY OK" : "STALE");
+  const ackPct = auditState.sent > 0 ? Math.min(100, Math.round((auditState.acked / auditState.sent) * 100)) : 0;
+  return {
+    status,
+    wsOnline: wsUp,
+    sent: auditState.sent,
+    acked: auditState.acked,
+    ackPct,
+    rttMs: auditState.rttMs,
+    avgRttMs: auditState.avgRttMs,
+    lastSeenSec: ageMs !== null ? Math.round(ageMs / 1000) : null,
+    hw: auditState.hw
+  };
+}
 
 const HTML_DASH = `<!DOCTYPE html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -28,6 +56,17 @@ button:hover,nav a:hover{border-color:var(--acc);transform:translateY(-1px)}
 button.pri{background:linear-gradient(135deg,#0284c7,#4f46e5);border:none;color:#fff}
 button.ok{background:#15803d;border:none;color:#fff}
 button.warn{background:#b45309;border:none;color:#fff}
+.auditCard{background:var(--card);border:1px solid var(--bdr);border-radius:16px;padding:12px 16px;margin-bottom:14px}
+.auditTop{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}
+.auditBadge{font-size:11.5px;font-weight:700;padding:4px 10px;border-radius:99px;background:#3f1d1d;color:#fca5a5;border:1px solid #7f1d1d}
+.auditBadge.ok{background:#143321;color:#86efac;border-color:#166534}
+.auditBadge.stale{background:#3b2606;color:#fcd34d;border-color:#92400e}
+.auditMetrics{display:flex;flex-wrap:wrap;gap:14px;font-size:12.5px;color:#cbd5e1;align-items:center}
+.auditMetrics b{color:var(--acc)}
+.pills{display:flex;flex-wrap:wrap;gap:6px}
+.pill{font-size:11.5px;padding:4px 9px;border-radius:8px;background:var(--card2);border:1px solid var(--bdr);color:#cbd5e1}
+.pill.good{border-color:#166534;color:#86efac}
+.pill.bad{border-color:#7f1d1d;color:#fca5a5}
 .stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(125px,1fr));gap:8px;margin-bottom:14px}
 .stat{background:var(--card);border:1px solid var(--bdr);border-radius:12px;padding:10px 12px}
 .stat .k{font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.5px}
@@ -64,9 +103,26 @@ input[type=range]{width:100%;padding:0}
       <a href="/video" target="_blank">Full Video</a>
       <a href="/hq" target="_blank">Private HQ</a>
       <a href="/logs" target="_blank">Raw Logs</a>
+      <a href="/audit" target="_blank">Audit JSON</a>
       <button class="pri" onclick="send('CMD:AUDIT')">Audit</button>
     </nav>
   </header>
+
+  <div class="auditCard">
+    <div class="auditTop">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <strong style="font-size:13.5px">Two-Way Continuous Audit (5s Heartbeat)</strong>
+        <span id="aBadge" class="auditBadge">OFFLINE</span>
+      </div>
+      <div class="auditMetrics">
+        <span>RTT: <b id="aRtt">-</b></span>
+        <span>Ack: <b id="aAck">-</b></span>
+        <span>Last Seen: <b id="aSeen">-</b></span>
+        <button onclick="pingNow()">Ping Now</button>
+      </div>
+    </div>
+    <div class="pills" id="aPills"></div>
+  </div>
 
   <div class="stats" id="stats"></div>
 
@@ -210,6 +266,18 @@ async function send(c){
   toast('Sent: '+c);
 }
 
+async function pingNow(){
+  await fetch('/ping',{cache:'no-store'});
+  toast('Sent silent heartbeat ping');
+  setTimeout(poll, 450);
+}
+
+function fmtUptime(s){
+  if(s==null) return '-';
+  const h=Math.floor(s/3600), m=Math.floor((s%3600)/60), sec=s%60;
+  return (h>0?h+'h ':'')+m+'m '+sec+'s';
+}
+
 function startCam(m){
   send(m==='hq' ? 'CMD:CLOUD_HQ_ON' : 'CMD:CLOUD_CAM_ON');
   el('camImg').src = (m==='hq' ? '/hq/stream?key='+HQ_KEY+'&t=' : '/stream?t=') + Date.now();
@@ -226,6 +294,28 @@ async function poll(){
     let d = await r.json();
     el('dot').className = 'dot' + (d.wsOnline ? ' on' : '');
     el('sub').textContent = (d.wsOnline ? 'Connected • '+(d.ip||'') : (d.wifi ? 'Online • '+d.ip : 'Waiting for Emo...')) + ' • Emote: ' + (d.emote||'-');
+    const a = d.audit || {};
+    const ab = el('aBadge');
+    ab.textContent = a.status || 'OFFLINE';
+    ab.className = 'auditBadge ' + (a.status==='TWO-WAY OK' ? 'ok' : (a.status==='STALE' ? 'stale' : ''));
+    el('aRtt').textContent = a.rttMs!=null ? (a.rttMs+' ms (avg '+(a.avgRttMs??a.rttMs)+' ms)') : '-';
+    el('aAck').textContent = a.sent ? (a.ackPct+'% ('+a.acked+'/'+a.sent+')') : '-';
+    el('aSeen').textContent = a.lastSeenSec!=null ? (a.lastSeenSec+'s ago') : '-';
+    const hw = a.hw;
+    if(hw){
+      const mode = hw.stealth ? 'Stealth Cam' : (hw.sleep ? 'OLED Sleep' : 'Active');
+      const pills = [
+        ['OLED', hw.oled?'OK':'ERR', hw.oled],['Cam', hw.cam?'OK':'ERR', hw.cam],
+        ['Voice SR', hw.sr?'OK':'OFF', hw.sr],['Servo', hw.servo?'OK':'OFF', hw.servo],
+        ['MPU6050', hw.mpu?'OK':'OFF', hw.mpu],['RSSI', (hw.rssi??'-')+' dBm', true],
+        ['Heap', Math.round((hw.heap||0)/1024)+' KB', (hw.heap||0)>25000],
+        ['PSRAM', ((hw.psram||0)/1048576).toFixed(2)+' MB', true],
+        ['Uptime', fmtUptime(hw.uptime), true],['Mode', mode, true]
+      ];
+      el('aPills').innerHTML = pills.map(p=>'<span class="pill '+(p[2]?'good':'bad')+'">'+p[0]+': <b>'+p[1]+'</b></span>').join('');
+    } else {
+      el('aPills').innerHTML = '<span class="pill">Waiting for first heartbeat from Emo...</span>';
+    }
     const S = [
       ['Emote', d.emote||'-'],['Battery', (d.battery??'-')+'%'],['Affection', (d.affection??'-')+'%'],
       ['Happiness', (d.happiness??'-')+'%'],['Bond', 'Lv '+(d.bondLevel??'-')],['Water', (d.waterCups??0)+' cups'],
@@ -272,9 +362,26 @@ const server = http.createServer((req, res) => {
   }
 
   if (u.pathname === "/state") {
-    const out = { ...lastState, wsOnline: !!(emoSocket && emoSocket.readyState === 1) };
+    const out = { ...lastState, wsOnline: !!(emoSocket && emoSocket.readyState === 1), audit: getAuditSnapshot() };
     res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
     return res.end(JSON.stringify(out));
+  }
+
+  if (u.pathname === "/audit") {
+    res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    return res.end(JSON.stringify(getAuditSnapshot()));
+  }
+
+  if (u.pathname === "/ping") {
+    let sent = false;
+    if (emoSocket && emoSocket.readyState === 1) {
+      const now = Date.now();
+      auditState.sent++;
+      auditState.lastPingAt = now;
+      try { emoSocket.send("CMD:HB_PING:" + now); sent = true; } catch {}
+    }
+    res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    return res.end(JSON.stringify({ ok: sent }));
   }
 
   if (u.pathname === "/logs") {
@@ -334,6 +441,10 @@ wss.on("connection", (ws, req) => {
     while (cmdQueue.length > 0) {
       ws.send(cmdQueue.shift());
     }
+    const initNow = Date.now();
+    auditState.sent++;
+    auditState.lastPingAt = initNow;
+    try { ws.send("CMD:HB_PING:" + initNow); } catch {}
     ws.on("message", (data, isBinary) => {
       if (isBinary) {
         const targets = lastState.hqStreaming ? hqViewers : viewers;
@@ -342,7 +453,19 @@ wss.on("connection", (ws, req) => {
           try { res.write(hdr); res.write(data); res.write("\r\n"); } catch { targets.delete(res); }
         }
       } else {
-        try { lastState = JSON.parse(data.toString()); } catch {}
+        try {
+          const msg = JSON.parse(data.toString());
+          if (msg && msg.type === "hb") {
+            const rtt = Math.max(0, Date.now() - Number(msg.ts || 0));
+            auditState.acked++;
+            auditState.rttMs = rtt;
+            auditState.avgRttMs = auditState.avgRttMs == null ? rtt : Math.round(auditState.avgRttMs * 0.7 + rtt * 0.3);
+            auditState.lastAckAt = Date.now();
+            auditState.hw = msg;
+          } else {
+            lastState = msg;
+          }
+        } catch {}
       }
     });
     ws.on("close", () => { if (emoSocket === ws) emoSocket = null; });
@@ -361,5 +484,14 @@ wss.on("connection", (ws, req) => {
     });
   }
 });
+
+setInterval(() => {
+  if (emoSocket && emoSocket.readyState === 1) {
+    const now = Date.now();
+    auditState.sent++;
+    auditState.lastPingAt = now;
+    try { emoSocket.send("CMD:HB_PING:" + now); } catch {}
+  }
+}, 5000);
 
 server.listen(process.env.PORT || 3000, () => console.log("EMO Render Server listening"));

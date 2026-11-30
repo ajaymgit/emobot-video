@@ -487,6 +487,7 @@ wss.on("connection", (ws, req) => {
         }
         const hdr = `--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${data.length}\r\n\r\n`;
         for (const res of targets) {
+          if (res.writableLength > 65536) continue;
           try { res.write(hdr); res.write(data); res.write("\r\n"); } catch { targets.delete(res); }
         }
       } else {

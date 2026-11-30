@@ -152,6 +152,19 @@ input[type=range]{width:100%;padding:0}
       </div>
 
       <div class="card">
+        <h3><span>Love Note &amp; Long-Distance (India &harr; Georgia)</span><span id="noteSt" class="sub">No unread note</span></h3>
+        <div class="row"><input id="noteTxt" class="grow" placeholder="Send a Love Note (shows envelope on OLED, speaks when tapped)..."><button class="pri" onclick="send('CMD:NOTE:'+v('noteTxt'))">Send Note</button></div>
+        <div class="btns">
+          <button onclick="send('CMD:MISS_PING')">Thinking of You</button>
+          <button onclick="send('CMD:NOTE_READ')">Read Note</button>
+          <button onclick="send('CMD:NOTE_CLEAR')">Clear Note</button>
+          <button onclick="send('CMD:DUAL_CLOCK')">Dual Clock (GEO/IND)</button>
+          <button onclick="send('CMD:GEO_WEATHER')">Georgia Weather</button>
+          <button onclick="send('CMD:AFFIRM')">Affirmation</button>
+        </div>
+      </div>
+
+      <div class="card">
         <h3><span>Quick Controls</span></h3>
         <div class="tabs" id="qTabs"></div>
         <div class="btns" id="qBtns"></div>
@@ -200,7 +213,13 @@ input[type=range]{width:100%;padding:0}
   </div>
 
   <div class="card">
-    <h3><span>All Commands Directory (75+ Commands)</span><input id="cSearch" style="width:240px" placeholder="Filter commands..." oninput="renderCmds()"></h3>
+    <h3><span>176 Emotes Browser</span><input id="eSearch" style="width:240px" placeholder="Search 176 emotes..." oninput="renderEmotes()"></h3>
+    <div class="tabs" id="eTabs"></div>
+    <div class="btns" id="eGrid" style="max-height:220px;overflow-y:auto"></div>
+  </div>
+
+  <div class="card">
+    <h3><span>All Commands Directory (80+ Commands)</span><input id="cSearch" style="width:240px" placeholder="Filter commands..." oninput="renderCmds()"></h3>
     <div class="tabs" id="cTabs"></div>
     <div class="cmdList" id="cmdList"></div>
   </div>
@@ -226,12 +245,14 @@ const ALL_CMDS = [
   ["Core","CMD:PET","Pet Emo (+affection)"],["Core","CMD:DANCE","Dance with servo & RGB"],["Core","CMD:RANDOM_EMOTE","Play random emote (152)"],
   ["Core","CMD:EMOTE:cat","Show specific emote"],["Core","CMD:SAY:Hello!","Speak custom text"],["Core","CMD:ASK:How are you?","Ask Gemini / Groq AI"],
   ["Core","CMD:GOOD_MORNING","Morning greeting"],["Core","CMD:GOOD_NIGHT","Bedtime greeting"],["Core","CMD:LOVE_NOTE","Send love emote"],
+  ["Core","CMD:NOTE:Missing you!","Send persistent OLED love note"],["Core","CMD:NOTE_READ","Speak saved love note"],["Core","CMD:NOTE_CLEAR","Clear saved love note"],
+  ["Core","CMD:MISS_PING","Heartbeat + Thinking of you!"],["Core","CMD:AFFIRM","Warm daily affirmation"],
   ["Core","CMD:COOL","Cool shades mode"],["Core","CMD:STARRY","Starry eyes"],["Core","CMD:PARTY","Party celebration"],
   ["Core","CMD:LAUGH","Laugh animation"],["Core","CMD:SHY","Blush & shy reaction"],["Core","CMD:MUSIC","Music headphones"],
   ["Core","CMD:GHOST","Spooky ghost"],["Core","CMD:COFFEE","Coffee break"],["Core","CMD:CAT","Cat meow"],["Core","CMD:GLITCH","Glitch effect"],
   ["Core","CMD:MISS_YOU","Miss you hug"],["Core","CMD:MOTIVATE","Pep talk"],["Core","CMD:GOOD_BOT","Praise Emo"],["Core","CMD:DRAMATIC","Dramatic gasp"],
   ["Assistant","CMD:DAILY_BRIEF","Time + live weather"],["Assistant","CMD:TIME","Speak current time"],["Assistant","CMD:DATE","Speak today date"],
-  ["Assistant","CMD:WEATHER","Live Bengaluru weather"],["Assistant","CMD:QUOTE","Online quote of the day"],["Assistant","CMD:JOKE","Online dad joke"],
+  ["Assistant","CMD:DUAL_CLOCK","Georgia & India dual clock"],["Assistant","CMD:WEATHER","Live Bengaluru weather"],["Assistant","CMD:GEO_WEATHER","Live Tbilisi, Georgia weather"],["Assistant","CMD:QUOTE","Online quote of the day"],["Assistant","CMD:JOKE","Online dad joke"],
   ["Assistant","CMD:FACT","Random fun fact"],["Assistant","CMD:FORTUNE","Fortune cookie"],["Assistant","CMD:ROAST","Playful desk roast"],
   ["Assistant","CMD:COMPLIMENT","Warm compliment"],["Assistant","CMD:8BALL","Magic 8-Ball"],["Assistant","CMD:DECIDE","Help decide"],
   ["Assistant","CMD:CALC:1250/4","Quick calculator"],["Assistant","CMD:REMIND:10|Break","Set X-min reminder"],["Assistant","CMD:ALARM:07:30","Set daily alarm"],
@@ -260,7 +281,26 @@ const ALL_CMDS = [
   ["Hardware","CMD:CLOUD_HQ_OFF","Stop HQ (restore OLED)"],["Hardware","CMD:OTA_CHECK","Check OTA update"]
 ];
 
-let qCat = "Core", cCat = "All";
+const EMOTES_CATS = {
+  "Core": ["idle","happy","joy","excited","sad","cry","angry","furious","surprised","shocked","sleepy","snoring","listening","speaking","thinking","curious","awkward","bored","proud","relieved","scared","stunned","peaceful","serene","dreaming","morning_sun"],
+  "Love": ["love","adore","crush","kiss","hug","miss_you","shy","blush","uwu","sweet","heart_eyes","xoxo","warm","butterflies","bestie","cheer","grateful","heartbreak","smooch","wink_heart","soulmate","forever","cuddle","miss_u_more","blowing_kiss","sweetheart"],
+  "Playful": ["laugh","giggle","wink","wink_left","smirk","silly","derp","dizzy","confused","sweat","nervous","sneeze","yawn","dramatic","shock_wave","eye_roll","cheeky","cringe","daydream","facepalm","mindblown","mischief","pout","sassy","side_eye","smug","teasing","whoa","oops","sparkles_max"],
+  "Vibe": ["cool","sunglasses","vibing","party","disco","starry","sparkle","music","rockstar","chill","zen","confident","boss","swag","aesthetic","arcade","cyber","legend","lofi","neon","good_vibes"],
+  "Char": ["cat","kitty_wink","puppy","bunny","bear","ghost","alien","robot","cyclops","ninja","pirate","angel","devil","wizard","astronaut","bot_king","detective","dragon","hero","vampire"],
+  "Cozy": ["coffee","tea","pizza","hungry","yummy","full","sunny","rainy","stormy","snowy","hot","cold","cozy","rainbow","boba","burger","ramen","sunset","night_owl","midnight","fireplace","stargazing","moonlight","matcha","croissant","blossom"],
+  "Work": ["focused","coding","reading","idea","trophy","gamer","glitch","matrix","loading","error","brainstorm","debugging","deploying","eureka","exam_mode","overtime"],
+  "Utility": ["clock","breathe","timer","stopwatch","weather_card","battery_full","hydrate_now","posture_ok","eye_rest","meditate","dual_clock"]
+};
+let qCat = "Core", cCat = "All", eCat = "Love";
+
+function renderEmotes(){
+  const cats = ["All", ...Object.keys(EMOTES_CATS)];
+  el('eTabs').innerHTML = cats.map(c=>'<button class="'+(c===eCat?'act':'')+'" data-c="'+esc(c)+'" onclick="eCat=this.dataset.c;renderEmotes()">'+esc(c)+'</button>').join('');
+  const q = (el('eSearch').value||'').toLowerCase();
+  const pool = eCat==='All' ? Object.values(EMOTES_CATS).flat() : (EMOTES_CATS[eCat]||[]);
+  const list = pool.filter(n=>!q||n.includes(q));
+  el('eGrid').innerHTML = list.map(n=>'<button data-c="CMD:EMOTE:'+esc(n)+'" onclick="send(this.dataset.c)">'+esc(n)+'</button>').join('');
+}
 
 function renderQuick(){
   el('qTabs').innerHTML = Object.keys(QUICK).map(c=>'<button class="'+(c===qCat?'act':'')+'" data-c="'+esc(c)+'" onclick="qCat=this.dataset.c;renderQuick()">'+esc(c)+'</button>').join('');
@@ -340,12 +380,13 @@ async function poll(){
     el('stats').innerHTML = S.map(s=>'<div class="stat"><div class="k">'+s[0]+'</div><div class="v">'+s[1]+'</div></div>').join('');
     el('twLogs').textContent = (d.twoWayLogs && d.twoWayLogs.length) ? d.twoWayLogs.slice(-24).join(String.fromCharCode(10)) : 'Waiting for two-way traffic...';
     el('logs').textContent = (d.logs && d.logs.length) ? d.logs.join(String.fromCharCode(10)) : 'No logs yet...';
+    if(el('noteSt')) el('noteSt').textContent = d.loveNoteUnread ? 'Envelope waiting on OLED!' : 'No unread note';
     let copy = {...d}; delete copy.logs; delete copy.twoWayLogs;
     el('st').textContent = JSON.stringify(copy, null, 2);
   }catch(e){}
 }
 
-renderQuick(); renderCmds(); poll(); setInterval(poll, 2000);
+renderEmotes(); renderQuick(); renderCmds(); poll(); setInterval(poll, 2000);
 </script></body></html>`;
 
 const server = http.createServer((req, res) => {

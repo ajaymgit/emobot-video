@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: emobot-video
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node server.js

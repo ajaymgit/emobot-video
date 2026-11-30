@@ -7,6 +7,9 @@ const hqViewers = new Set();
 let emoSocket = null;
 let lastState = { emote: "unknown", wifi: false, logs: [] };
 const cmdQueue = [];
+const twoWayLogs = [];
+let frameCounter = 0;
+let lastSeenEmoLog = "";
 const auditState = {
   sent: 0,
   acked: 0,
@@ -16,6 +19,12 @@ const auditState = {
   lastAckAt: 0,
   hw: null
 };
+
+function addTwoWayLog(dir, msg) {
+  const ts = new Date().toISOString().slice(11, 19);
+  twoWayLogs.push(`[${ts} UTC] [${dir}] ${msg}`);
+  if (twoWayLogs.length > 60) twoWayLogs.shift();
+}
 
 function getAuditSnapshot() {
   const now = Date.now();
@@ -102,7 +111,8 @@ input[type=range]{width:100%;padding:0}
     <nav>
       <a href="/video" target="_blank">Full Video</a>
       <a href="/hq" target="_blank">Private HQ</a>
-      <a href="/logs" target="_blank">Raw Logs</a>
+      <a href="/logs" target="_blank">Serial Logs</a>
+      <a href="/two_way_logs" target="_blank">Two-Way Logs</a>
       <a href="/audit" target="_blank">Audit JSON</a>
       <button class="pri" onclick="send('CMD:AUDIT')">Audit</button>
     </nav>
@@ -170,6 +180,11 @@ input[type=range]{width:100%;padding:0}
         </h3>
         <div class="camBox"><img id="camImg" alt="Click Start Video or Start HQ"></div>
         <div class="sub" style="margin-top:8px">Stealth mode: OLED, RGB &amp; speaker turn off while streaming.</div>
+      </div>
+
+      <div class="card">
+        <h3><span>Two-Way Audit Logs (Render &harr; Emo)</span><a href="/two_way_logs" target="_blank" style="font-size:12px;color:var(--acc);text-decoration:none">Raw</a></h3>
+        <pre id="twLogs">Waiting for two-way traffic...</pre>
       </div>
 
       <div class="card">
@@ -241,7 +256,7 @@ const ALL_CMDS = [
   ["Hardware","CMD:SERVO_ON","Enable neck servo"],["Hardware","CMD:SERVO_OFF","Disable neck servo"],["Hardware","CMD:SERVO:90","Move servo (30-150)"],
   ["Hardware","CMD:VOL:40","Set volume (10-100)"],["Hardware","CMD:FIND_PHONE","Trigger iPhone webhook"],["Hardware","CMD:OLED_RESET","Re-init OLED"],
   ["Hardware","CMD:AUDIT","Full hardware audit"],["Hardware","CMD:PING","Ping Emo"],["Hardware","CMD:WIFI_RECONNECT","Retry Wi-Fi"],
-  ["Hardware","CMD:CLOUD_CAM_ON","Start stealth live video"],["Hardware","CMD:CLOUD_CAM_OFF","Stop video (restore OLED)"],["Hardware","CMD:CLOUD_HQ_ON","Start stealth 1600x1200 HQ"],
+  ["Hardware","CMD:CLOUD_CAM_ON","Start stealth live video"],["Hardware","CMD:CLOUD_CAM_OFF","Stop video (restore OLED)"],["Hardware","CMD:CLOUD_HQ_ON","Start stealth 1280x1024 HQ"],
   ["Hardware","CMD:CLOUD_HQ_OFF","Stop HQ (restore OLED)"],["Hardware","CMD:OTA_CHECK","Check OTA update"]
 ];
 
@@ -308,7 +323,7 @@ async function poll(){
         ['OLED', hw.oled?'OK':'ERR', hw.oled],['Cam', hw.cam?'OK':'ERR', hw.cam],
         ['Voice SR', hw.sr?'OK':'OFF', hw.sr],['Servo', hw.servo?'OK':'OFF', hw.servo],
         ['MPU6050', hw.mpu?'OK':'OFF', hw.mpu],['RSSI', (hw.rssi??'-')+' dBm', true],
-        ['Heap', Math.round((hw.heap||0)/1024)+' KB', (hw.heap||0)>25000],
+        ['Heap', Math.round((hw.heap||0)/1024)+' KB', (hw.heap||0)>8000],
         ['PSRAM', ((hw.psram||0)/1048576).toFixed(2)+' MB', true],
         ['Uptime', fmtUptime(hw.uptime), true],['Mode', mode, true]
       ];
@@ -323,8 +338,9 @@ async function poll(){
       ['Light', d.lightState||'-'],['Volume', (d.volume??'-')+'%'],['MPU6050', d.mpu?'OK':'Off']
     ];
     el('stats').innerHTML = S.map(s=>'<div class="stat"><div class="k">'+s[0]+'</div><div class="v">'+s[1]+'</div></div>').join('');
+    el('twLogs').textContent = (d.twoWayLogs && d.twoWayLogs.length) ? d.twoWayLogs.slice(-24).join(String.fromCharCode(10)) : 'Waiting for two-way traffic...';
     el('logs').textContent = (d.logs && d.logs.length) ? d.logs.join(String.fromCharCode(10)) : 'No logs yet...';
-    let copy = {...d}; delete copy.logs;
+    let copy = {...d}; delete copy.logs; delete copy.twoWayLogs;
     el('st').textContent = JSON.stringify(copy, null, 2);
   }catch(e){}
 }
@@ -362,14 +378,25 @@ const server = http.createServer((req, res) => {
   }
 
   if (u.pathname === "/state") {
-    const out = { ...lastState, wsOnline: !!(emoSocket && emoSocket.readyState === 1), audit: getAuditSnapshot() };
+    const out = {
+      ...lastState,
+      wsOnline: !!(emoSocket && emoSocket.readyState === 1),
+      audit: getAuditSnapshot(),
+      twoWayLogs
+    };
     res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
     return res.end(JSON.stringify(out));
   }
 
   if (u.pathname === "/audit") {
+    const out = { ...getAuditSnapshot(), twoWayLogs };
     res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-    return res.end(JSON.stringify(getAuditSnapshot()));
+    return res.end(JSON.stringify(out, null, 2));
+  }
+
+  if (u.pathname === "/two_way_logs") {
+    res.writeHead(200, { "Content-Type": "text/plain", "Cache-Control": "no-store" });
+    return res.end(twoWayLogs.join("\n") || "Waiting for two-way logs...");
   }
 
   if (u.pathname === "/ping") {
@@ -378,6 +405,7 @@ const server = http.createServer((req, res) => {
       const now = Date.now();
       auditState.sent++;
       auditState.lastPingAt = now;
+      addTwoWayLog("-> EMO", `CMD:HB_PING:${now} (manual)`);
       try { emoSocket.send("CMD:HB_PING:" + now); sent = true; } catch {}
     }
     res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -401,6 +429,7 @@ const server = http.createServer((req, res) => {
     if (c === "CMD:CLOUD_HQ_ON") lastState.hqStreaming = true;
     else if (c === "CMD:CLOUD_CAM_ON" || c === "CMD:CLOUD_HQ_OFF" || c === "CMD:CLOUD_CAM_OFF") lastState.hqStreaming = false;
     if (c) {
+      addTwoWayLog("-> EMO", c);
       if (emoSocket && emoSocket.readyState === 1) {
         emoSocket.send(c);
       } else {
@@ -440,16 +469,22 @@ wss.on("connection", (ws, req) => {
   const u = new URL(req.url, "http://localhost");
   if (u.pathname === "/ws_emo") {
     emoSocket = ws;
+    addTwoWayLog("SYS", "Emo WebSocket connected");
     while (cmdQueue.length > 0) {
       ws.send(cmdQueue.shift());
     }
     const initNow = Date.now();
     auditState.sent++;
     auditState.lastPingAt = initNow;
+    addTwoWayLog("-> EMO", `CMD:HB_PING:${initNow} (init)`);
     try { ws.send("CMD:HB_PING:" + initNow); } catch {}
     ws.on("message", (data, isBinary) => {
       if (isBinary) {
+        frameCounter++;
         const targets = lastState.hqStreaming ? hqViewers : viewers;
+        if (frameCounter === 1 || frameCounter % 25 === 0) {
+          addTwoWayLog("<- EMO", `CAM frame ${data.length}B -> ${targets.size} ${lastState.hqStreaming ? "HQ" : "normal"} viewer(s)`);
+        }
         const hdr = `--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${data.length}\r\n\r\n`;
         for (const res of targets) {
           try { res.write(hdr); res.write(data); res.write("\r\n"); } catch { targets.delete(res); }
@@ -464,13 +499,26 @@ wss.on("connection", (ws, req) => {
             auditState.avgRttMs = auditState.avgRttMs == null ? rtt : Math.round(auditState.avgRttMs * 0.7 + rtt * 0.3);
             auditState.lastAckAt = Date.now();
             auditState.hw = msg;
+            addTwoWayLog("<- EMO", `HB ack RTT=${rtt}ms heap=${Math.round((msg.heap || 0) / 1024)}KB rssi=${msg.rssi ?? "-"}dBm cam=${msg.cam ? 1 : 0} oled=${msg.oled ? 1 : 0}`);
           } else {
             lastState = msg;
+            if (Array.isArray(msg.logs) && msg.logs.length > 0) {
+              const latest = msg.logs[msg.logs.length - 1];
+              if (latest !== lastSeenEmoLog) {
+                lastSeenEmoLog = latest;
+                addTwoWayLog("<- EMO", latest);
+              }
+            }
           }
         } catch {}
       }
     });
-    ws.on("close", () => { if (emoSocket === ws) emoSocket = null; });
+    ws.on("close", () => {
+      if (emoSocket === ws) {
+        emoSocket = null;
+        addTwoWayLog("SYS", "Emo WebSocket disconnected");
+      }
+    });
     return;
   }
 

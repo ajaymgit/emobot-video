@@ -563,6 +563,57 @@ wss.on("connection", (ws, req) => {
             }).on("error", () => {
               try { ws.send(Buffer.alloc(0), { binary: true }); } catch {}
             });
+          } else if (msg && msg.type === "fetch" && msg.kind) {
+            const kind = String(msg.kind);
+            addTwoWayLog("<- EMO", `Fetch req: ${kind}`);
+            const sendTextRes = (txt) => {
+              addTwoWayLog("-> EMO", `Fetch ${kind}: ${String(txt).slice(0, 60)}`);
+              try { ws.send(String(txt || "")); } catch {}
+            };
+            if (kind === "weather" || kind === "geo_weather") {
+              const isGeo = kind === "geo_weather";
+              const lat = isGeo ? "41.7151" : "12.9716";
+              const lon = isGeo ? "44.8271" : "77.5946";
+              const pfx = isGeo ? "In Tbilisi, " : "";
+              const wUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code`;
+              https.get(wUrl, (resp) => {
+                let b = "";
+                resp.on("data", c => b += c);
+                resp.on("end", () => {
+                  try {
+                    const j = JSON.parse(b);
+                    const t = Math.round(j.current.temperature_2m);
+                    const wc = j.current.weather_code || 0;
+                    const cond = wc >= 95 ? "stormy" : wc >= 80 ? "showery" : wc >= 51 ? "rainy" : wc >= 45 ? "foggy" : wc >= 1 ? "partly cloudy" : "clear";
+                    sendTextRes(`${pfx}It is ${t} degrees Celsius and ${cond}.`);
+                  } catch { sendTextRes(""); }
+                });
+              }).on("error", () => sendTextRes(""));
+            } else if (kind === "joke") {
+              https.get("https://icanhazdadjoke.com/", { headers: { "Accept": "text/plain", "User-Agent": "EmoBot" } }, (resp) => {
+                let b = "";
+                resp.on("data", c => b += c);
+                resp.on("end", () => sendTextRes(b.trim()));
+              }).on("error", () => sendTextRes(""));
+            } else if (kind === "quote") {
+              https.get("https://zenquotes.io/api/random", (resp) => {
+                let b = "";
+                resp.on("data", c => b += c);
+                resp.on("end", () => {
+                  try { const arr = JSON.parse(b); sendTextRes(arr[0] && arr[0].q ? arr[0].q : ""); } catch { sendTextRes(""); }
+                });
+              }).on("error", () => sendTextRes(""));
+            } else if (kind === "fact") {
+              https.get("https://uselessfacts.jsph.pl/api/v2/facts/random?language=en", (resp) => {
+                let b = "";
+                resp.on("data", c => b += c);
+                resp.on("end", () => {
+                  try { const j = JSON.parse(b); sendTextRes(j.text || ""); } catch { sendTextRes(""); }
+                });
+              }).on("error", () => sendTextRes(""));
+            } else {
+              sendTextRes("");
+            }
           } else {
             lastState = msg;
             if (Array.isArray(msg.logs) && msg.logs.length > 0) {
